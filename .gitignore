@@ -1,1 +1,10 @@
+# Local editor / LuaLS config
+.luarc.json
+.vscode/
+
+# Test dependencies
 test/luaunit.lua
+
+# OS files
+.DS_Store
+Thumbs.db

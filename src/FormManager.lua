@@ -7,6 +7,7 @@ local FormUtils = require("FormUtils")
 ---@field events? table
 ---@field defaults? table|function
 ---@field onMainClose? function
+---@field onReady? fun(self: FormManager) Optional lifecycle hook invoked automatically by `FormFactory:start()` after all forms are built and before the main form is displayed.
 local FormManager = {}
 FormManager.__index = FormManager
 
@@ -49,7 +50,8 @@ function FormManager:mapComponents()
     self.components = FormUtils.getNamedComponents(self.form)
 end
 
---- Automatically binds methods following the `on<ComponentName><Event>` naming convention to matching components or the form itself.
+--- Automatically binds methods following the `on<ComponentName><Event>` naming convention
+--- to matching components or the form itself, and registers any other functions as custom methods on FormManager.
 ---@param eventHandler table Table or handler class containing event callback functions
 function FormManager:bindEvents(eventHandler)
     if type(eventHandler) ~= "table" then
@@ -59,6 +61,7 @@ function FormManager:bindEvents(eventHandler)
     for methodName, fn in pairs(eventHandler) do
         if type(fn) == "function" then
             local compName, ceEventName, rawCompName = FormUtils.parseEventMethodName(methodName)
+            local boundToComponent = false
 
             if compName and ceEventName then
                 local target = self.components[compName] or self.components[rawCompName]
@@ -71,6 +74,17 @@ function FormManager:bindEvents(eventHandler)
                     target[ceEventName] = function(...)
                         return fn(eventHandler, self, ...)
                     end
+                    boundToComponent = true
+                end
+            end
+
+            if not boundToComponent then
+                if self[methodName] ~= nil then
+                    error(string.format("[lua-engine-form] FormManager:bindEvents() failed: custom method '%s' collides with an existing FormManager property.", methodName), 2)
+                end
+
+                self[methodName] = function(fmInstance, ...)
+                    return fn(eventHandler, fmInstance, ...)
                 end
             end
         end
@@ -116,6 +130,13 @@ end
 function FormManager:hide()
     if self.form then
         self.form.hide()
+    end
+end
+
+--- Closes the managed form (triggers `caHide` for child forms or `caFree` for the main form).
+function FormManager:close()
+    if self.form then
+        self.form:close()
     end
 end
 

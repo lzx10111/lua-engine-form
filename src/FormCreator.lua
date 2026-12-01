@@ -32,23 +32,34 @@ function FormCreator:config()
 end
 
 --- Queues this creator in FormFactory for lazy instantiation in proper parent-child dependency order.
----@param parentNameOverride? string Optional parent form Name that overrides `config().parent`
-function FormCreator:init(parentNameOverride)
+---@param defaultParentName? string Optional fallback parent form Name used if `config().parent` is not defined.
+---@param defaultContainer? string Optional fallback container component Name inside the parent form where this form will be embedded.
+function FormCreator:init(defaultParentName, defaultContainer)
     local cfg = self:config() or {}
-    local parentName = parentNameOverride or cfg.parent
+    local resolvedParent = cfg.parent ~= nil and cfg.parent or defaultParentName
+    local resolvedContainer = cfg.container ~= nil and cfg.container or defaultContainer
 
-    if parentName ~= nil and (type(parentName) ~= "string" or parentName == "") then
+    if resolvedParent ~= nil and (type(resolvedParent) ~= "string" or resolvedParent == "") then
         error("[lua-engine-form] FormCreator:init() failed: 'parent' must be a non-empty string (Form Name).", 2)
     end
 
-    FormFactory:registerCreator(self, parentName)
+    if resolvedContainer ~= nil then
+        if type(resolvedContainer) ~= "string" or resolvedContainer == "" then
+            error("[lua-engine-form] FormCreator:init() failed: 'container' must be a non-empty string (Component Name).", 2)
+        end
+        if not resolvedParent then
+            error("[lua-engine-form] FormCreator:init() failed: 'container' requires a 'parent' form Name to be specified.", 2)
+        end
+    end
+
+    FormFactory:registerCreator(self, resolvedParent, resolvedContainer)
 end
 
 --- Instantiates the form, attaches it to its parent if applicable, wraps it in a FormManager, and registers it in FormFactory.
 --- Intended for internal use by FormFactory.
 ---@param parentName? string Optional Name of the parent form already registered in FormFactory
 ---@return FormManager # The initialized FormManager instance wrapping the created form
-function FormCreator:_buildNow(parentName)
+function FormCreator:_buildNow(parentName, containerName)
     local cfg = self:config() or {}
     local parentForm = nil
 
@@ -85,7 +96,40 @@ function FormCreator:_buildNow(parentName)
     })
 
     FormFactory:add(fm)
+
+    if containerName and parentName then
+        self:_embedInContainer(fm, parentName, containerName)
+    end
+
     return fm
+end
+
+--- Embeds the constructed form inside a specified container component of its parent form.
+---@param fm FormManager The child FormManager instance to embed
+---@param parentName string Name of the parent form
+---@param containerName string Name of the container component inside the parent form
+function FormCreator:_embedInContainer(fm, parentName, containerName)
+    local parentFM = FormFactory:getByName(parentName)
+    if not parentFM then
+        error(string.format(
+            "[lua-engine-form] FormCreator:_embedInContainer() failed: parent form '%s' not found.",
+            parentName
+        ), 2)
+    end
+
+    local targetContainer = parentFM.components[containerName]
+    if not targetContainer then
+        error(string.format(
+            "[lua-engine-form] FormCreator:_embedInContainer() failed: container '%s' not found in parent form '%s'.",
+            containerName,
+            parentName
+        ), 2)
+    end
+
+    fm.form.BorderStyle = "bsNone"
+    fm.form.Parent = targetContainer
+    fm.form.Align = alClient
+    fm.form.Visible = true
 end
 
 return FormCreator

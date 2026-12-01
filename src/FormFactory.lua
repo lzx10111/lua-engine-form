@@ -1,6 +1,6 @@
 ---@class FormFactory
 ---@field fms FormManager[]
----@field pendingCreators { creator: FormCreator, parentName?: string }[]
+---@field pendingCreators { creator: FormCreator, parentName?: string, container?: string }[]
 ---@field isBuilt boolean
 local FormFactory = {
     fms = {},
@@ -74,14 +74,15 @@ end
 ---@param creator FormCreator The FormCreator subclass instance
 ---@param parentName? string Optional Name of the parent form
 ---@return FormManager|nil # Returns the FormManager immediately if already built, otherwise nil
-function FormFactory:registerCreator(creator, parentName)
+function FormFactory:registerCreator(creator, parentName, container)
     if self.isBuilt then
         return creator:_buildNow(parentName)
     end
 
     table.insert(self.pendingCreators, {
         creator = creator,
-        parentName = parentName
+        parentName = parentName,
+        container = container
     })
 end
 
@@ -89,13 +90,13 @@ end
 function FormFactory:buildAll()
     for _, item in ipairs(self.pendingCreators) do
         if not item.parentName then
-            item.creator:_buildNow(nil)
+            item.creator:_buildNow(nil, nil)
         end
     end
 
     for _, item in ipairs(self.pendingCreators) do
         if item.parentName then
-            item.creator:_buildNow(item.parentName)
+            item.creator:_buildNow(item.parentName, item.container)
         end
     end
 
@@ -103,10 +104,17 @@ function FormFactory:buildAll()
     self.isBuilt = true
 end
 
---- Builds all pending forms if not yet built, locates the main form, and displays it.
+--- Builds all pending forms if not yet built, triggers lifecycle `onReady` hooks,
+--- locates the main form, and displays it.
 function FormFactory:start()
     if not self.isBuilt then
         self:buildAll()
+
+        for _, fm in pairs(self.fms) do
+            if type(fm.onReady) == "function" then
+                fm:onReady()
+            end
+        end
     end
 
     local mainFM = self:getMainForm()

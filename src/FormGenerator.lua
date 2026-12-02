@@ -44,14 +44,19 @@ function FormGenerator.create(formBaseName, targetDir)
         error(string.format("[FormGenerator] File already exists: '%s'. Aborting to prevent overwrite.", eventsPath), 2)
     end
 
-    os.execute('mkdir "' .. dir:gsub("/", "\\") .. '" 2>nul')
-    os.execute('mkdir -p "' .. dir .. '" 2>/dev/null')
+    local isWindows = package.config:sub(1, 1) == "\\"
+    if isWindows then
+        os.execute('mkdir "' .. dir:gsub("/", "\\") .. '" 2>nul')
+    else
+        os.execute('mkdir -p "' .. dir .. '" 2>/dev/null')
+    end
 
     -- 1. Generate <Name>Creator.lua
     local creatorTemplate = string.format([[
 local LEF = require("lua-engine-form")
 local %s = require("%s")
 
+---@class %s : LEF.FormCreator
 local %s = setmetatable({}, { __index = LEF.FormCreator })
 %s.__index = %s
 

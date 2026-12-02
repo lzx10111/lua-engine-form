@@ -764,7 +764,12 @@ local function buildBundle(entryPaths, bundleBaseName, outputDir)
     end
 
     local outputFile = outputDir .. "/" .. bundleBaseName .. "_bundle.lua"
-    os.execute('mkdir "' .. outputDir .. '" 2>nul')
+    local isWindows = package.config:sub(1, 1) == "\\"
+    if isWindows then
+        os.execute('mkdir "' .. outputDir:gsub("/", "\\") .. '" 2>nul')
+    else
+        os.execute('mkdir -p "' .. outputDir .. '" 2>/dev/null')
+    end
 
     local out = assert(io.open(outputFile, "w"))
 
@@ -789,40 +794,22 @@ local function buildBundle(entryPaths, bundleBaseName, outputDir)
         return code
     end
 
-    -- Single creator mode: wrap dependencies and leave root creator as the direct return
-    if #rootModules == 1 then
-        for i = 1, #orderedModules - 1 do
-            local mod = orderedModules[i]
-            local processedCode = rewriteRequires(mod.content, i)
+    -- Always wrap all modules in IIFEs and export a consistent table of FormCreators
+    for i, mod in ipairs(orderedModules) do
+        local processedCode = rewriteRequires(mod.content, i)
 
-            out:write(string.format("local %s = (function()\n", mod.varName))
-            out:write(processedCode)
-            out:write("\nend)()\n\n")
-        end
-
-        local rootMod = orderedModules[#orderedModules]
-        local rootCode = rewriteRequires(rootMod.content, #orderedModules)
-
-        out:write("-- Root FormCreator Class\n")
-        out:write(rootCode)
-    else
-        -- Multi-creator directory mode: wrap all modules in IIFEs and export a table of creators
-        for i, mod in ipairs(orderedModules) do
-            local processedCode = rewriteRequires(mod.content, i)
-
-            out:write(string.format("local %s = (function()\n", mod.varName))
-            out:write(processedCode)
-            out:write("\nend)()\n\n")
-        end
-
-        out:write("-- Exported FormCreator Classes\n")
-        out:write("return {\n")
-        for idx, rootMod in ipairs(rootModules) do
-            local comma = (idx < #rootModules) and "," or ""
-            out:write(string.format("    %s = %s%s\n", rootMod.shortName, rootMod.varName, comma))
-        end
-        out:write("}\n")
+        out:write(string.format("local %s = (function()\n", mod.varName))
+        out:write(processedCode)
+        out:write("\nend)()\n\n")
     end
+
+    out:write("-- Exported FormCreator Classes\n")
+    out:write("return {\n")
+    for idx, rootMod in ipairs(rootModules) do
+        local comma = (idx < #rootModules) and "," or ""
+        out:write(string.format("    %s = %s%s\n", rootMod.shortName, rootMod.varName, comma))
+    end
+    out:write("}\n")
 
     out:close()
 
@@ -925,14 +912,19 @@ function FormGenerator.create(formBaseName, targetDir)
         error(string.format("[FormGenerator] File already exists: '%s'. Aborting to prevent overwrite.", eventsPath), 2)
     end
 
-    os.execute('mkdir "' .. dir:gsub("/", "\\") .. '" 2>nul')
-    os.execute('mkdir -p "' .. dir .. '" 2>/dev/null')
+    local isWindows = package.config:sub(1, 1) == "\\"
+    if isWindows then
+        os.execute('mkdir "' .. dir:gsub("/", "\\") .. '" 2>nul')
+    else
+        os.execute('mkdir -p "' .. dir .. '" 2>/dev/null')
+    end
 
     -- 1. Generate <Name>Creator.lua
     local creatorTemplate = string.format([[
 local LEF = require("lua-engine-form")
 local %s = require("%s")
 
+---@class %s : LEF.FormCreator
 local %s = setmetatable({}, { __index = LEF.FormCreator })
 %s.__index = %s
 

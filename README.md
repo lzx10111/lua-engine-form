@@ -170,6 +170,20 @@ PortableFormCreator:init("frmMain")
 PortableFormCreator:init("frmMain", "pnlWorkspace")
 ```
 
+## Lifecycle Hook: `onReady(self, fm)`
+
+`lua-engine-form` supports a built-in lifecycle hook named `onReady` inside any form's `events()` table or event handler class:
+
+- **When it runs:** Executed automatically once by `FormFactory:start()` after all forms and components are instantiated (`buildAll`), right before the main form is displayed (`mainFM:show()`).
+- **Use cases:** Ideal for portable modules that need to warm up UI controls (such as `TTreeView`) or initialize data without requiring manual setup calls from the host project.
+
+```lua
+function MyFormEvents:onReady(fm)
+    -- Runs automatically during FormFactory:start()
+    fm:prepareData()
+end
+```
+
 ## CLI Commands
 
 The distributed single-file `lua-engine-form.lua` includes built-in CLI tools for scaffolding new forms and bundling portable UI modules directly from your terminal (requires a local Lua interpreter).

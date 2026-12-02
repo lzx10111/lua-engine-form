@@ -71,6 +71,97 @@ local function isFormCreatorFile(content)
     return content:match("setmetatable%s*%(%s*{.-}%s*,%s*{%s*__index%s*=%s*[%w%._]*FormCreator%s*}%s*%)") ~= nil
 end
 
+--- Extracts the form's `.Name` property and public action signatures from a Creator and its linked Events file.
+---@param rootMod table
+---@param orderedModules table[]
+---@return { shortKey: string, formName: string, actions: { name: string, params: string, doc: string }[] }
+local function inspectFormMetadata(rootMod, orderedModules)
+    -- 1. Extract form Name (e.g., `frmConsole.Name = "frmConsole"`)
+    local formName = rootMod.content:match('%.Name%s*=%s*["\']([^"\']+)["\']')
+    local shortKey = rootMod.shortName:gsub("Creator$", "")
+    if not formName then
+        formName = "frm" .. shortKey
+    end
+
+    -- 2. Locate the required Events module for this Creator
+    local actions = {}
+    local eventsReqName = rootMod.content:match('require%s*%(?%s*["\']([^"\']+Events)["\']%s*%)?')
+    if eventsReqName then
+        local shortEventsName = eventsReqName:match("([^%.\\/]+)$") or eventsReqName
+        for _, mod in ipairs(orderedModules) do
+            if mod.shortName == shortEventsName then
+                local lines = {}
+                for line in (mod.content .. "\n"):gmatch("(.-)\r?\n") do
+                    lines[#lines + 1] = line
+                end
+
+                for idx, line in ipairs(lines) do
+                    local fnName, rawParams = line:match("^%s*function%s+[%w_]+:([%w_]+)%s*%(([^)]*)%)")
+                    if fnName and not fnName:match("^on%u") then
+                        -- Strip the first `fm` parameter
+                        local cleanParams = rawParams:gsub("^%s*[%w_]+%s*,?%s*", "")
+
+                        -- Extract @param types, @return type, and clean description comments
+                        local paramTypes = {}
+                        local returnType = "any"
+                        local docLines = {}
+                        local back = idx - 1
+                        while back >= 1 and lines[back]:match("^%s*%-%-%-") do
+                            local comment = lines[back]:gsub("^%s*%-%-%-%s*", "")
+                            local pName, pType = comment:match("^@param%s+([%w_]+)%??%s+(.+)")
+                            local rType = comment:match("^@return%s+([^%s#]+)")
+                            if pName then
+                                if pName ~= "fm" then
+                                    paramTypes[pName] = pType:match("^([^%s]+)") or "any"
+                                end
+                            elseif rType then
+                                returnType = rType
+                            else
+                                table.insert(docLines, 1, comment)
+                            end
+                            back = back - 1
+                        end
+
+                        -- Attach extracted types to each parameter (e.g., `message: string`)
+                        local typedParams = {}
+                        for param in cleanParams:gmatch("[^,%s]+") do
+                            local pType = paramTypes[param] or "any"
+                            typedParams[#typedParams + 1] = param .. ": " .. pType
+                        end
+
+                        actions[#actions + 1] = {
+                            name = fnName,
+                            params = table.concat(typedParams, ", "),
+                            ret = returnType,
+                            doc = table.concat(docLines, " ")
+                        }
+
+                        -- Attach extracted types to each parameter (e.g., `message: string`)
+                        local typedParams = {}
+                        for param in cleanParams:gmatch("[^,%s]+") do
+                            local pType = paramTypes[param] or "any"
+                            typedParams[#typedParams + 1] = param .. ": " .. pType
+                        end
+
+                        actions[#actions + 1] = {
+                            name = fnName,
+                            params = table.concat(typedParams, ", "),
+                            doc = table.concat(docLines, " ")
+                        }
+                    end
+                end
+                break
+            end
+        end
+    end
+
+    return {
+        shortKey = shortKey,
+        formName = formName,
+        actions = actions
+    }
+end
+
 --- Internal helper to generate the final single-file bundle from a list of root creator paths
 ---@param entryPaths string[]
 ---@param bundleBaseName string
@@ -108,7 +199,8 @@ local function buildBundle(entryPaths, bundleBaseName, outputDir)
                 if depPath then
                     collectDependencies(depPath, reqShortName, false)
                 else
-                    error(string.format("[FormBundler] Could not find '%s.lua' anywhere in project (required in '%s')", reqShortName, filePath))
+                    error(string.format("[FormBundler] Could not find '%s.lua' anywhere in project (required in '%s')",
+                        reqShortName, filePath))
                 end
             end
         end
@@ -163,17 +255,67 @@ local function buildBundle(entryPaths, bundleBaseName, outputDir)
         return code
     end
 
-    -- Always wrap all modules in IIFEs and export a consistent table of FormCreators
+    -- Collect metadata for all root FormCreators
+    local formsMeta = {}
+    for _, rootMod in ipairs(rootModules) do
+        formsMeta[#formsMeta + 1] = inspectFormMetadata(rootMod, orderedModules)
+    end
+
+    local prefix = bundleBaseName:gsub("[^%w_]", "_")
+
+    -- Write LuaLS definitions for Names and typed Actions on FormManager
+    out:write(string.format("---@class %sNames\n", prefix))
+    for _, meta in ipairs(formsMeta) do
+        out:write(string.format("---@field %s string # Target form Name: %q\n", meta.shortKey, meta.formName))
+    end
+    out:write("\n")
+
+    for _, meta in ipairs(formsMeta) do
+        local actionClass = prefix .. "_" .. meta.shortKey .. "Actions"
+        out:write(string.format("---@class %s\n", actionClass))
+        for _, act in ipairs(meta.actions) do
+            local paramList = (act.params ~= "") and (", " .. act.params) or ""
+            local desc = (act.doc ~= "") and (" " .. act.doc) or ""
+            out:write(string.format("---@field %s fun(self: %s%s): %s%s\n", act.name, actionClass, paramList,
+                act.ret or "any", desc))
+        end
+        out:write("\n")
+    end
+
+    if #formsMeta > 0 then
+        local actionTypes = {}
+        for _, meta in ipairs(formsMeta) do
+            actionTypes[#actionTypes + 1] = prefix .. "_" .. meta.shortKey .. "Actions"
+        end
+        out:write("---@class FormManager\n")
+        out:write("---@diagnostic disable-next-line: duplicate-doc-field\n")
+        out:write(string.format("---@field actions %s\n\n", table.concat(actionTypes, "|")))
+    end
+
+    -- Silence duplicate field/class warnings when source files and the generated bundle coexist in the same workspace
+    out:write("---@diagnostic disable: duplicate-set-field, duplicate-doc-field\n\n")
+
+    -- Wrap all modules in isolated IIFEs
     for i, mod in ipairs(orderedModules) do
         local processedCode = rewriteRequires(mod.content, i)
-
         out:write(string.format("local %s = (function()\n", mod.varName))
         out:write(processedCode)
         out:write("\nend)()\n\n")
     end
 
-    out:write("-- Exported FormCreator Classes\n")
+    -- Export unified table with Names and FormCreator classes
+    local exportFields = { "Names: " .. prefix .. "Names" }
+    for _, rootMod in ipairs(rootModules) do
+        exportFields[#exportFields + 1] = rootMod.shortName .. ": FormCreator"
+    end
+    out:write(string.format("---@type { %s }\n", table.concat(exportFields, ", ")))
     out:write("return {\n")
+    out:write("    Names = {\n")
+    for idx, meta in ipairs(formsMeta) do
+        local comma = (idx < #formsMeta) and "," or ""
+        out:write(string.format("        %s = %q%s\n", meta.shortKey, meta.formName, comma))
+    end
+    out:write("    },\n")
     for idx, rootMod in ipairs(rootModules) do
         local comma = (idx < #rootModules) and "," or ""
         out:write(string.format("    %s = %s%s\n", rootMod.shortName, rootMod.varName, comma))

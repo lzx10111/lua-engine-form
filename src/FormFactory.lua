@@ -111,8 +111,8 @@ function FormFactory:start()
         self:buildAll()
 
         for _, fm in pairs(self.fms) do
-            if type(fm.onReady) == "function" then
-                fm:onReady()
+            if type(fm.events) == "table" and type(fm.events.onReady) == "function" then
+                fm.events.onReady(fm.events, fm)
             end
         end
     end

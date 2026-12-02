@@ -5,6 +5,8 @@ local FormUtils = require("FormUtils")
 ---@field components table<string, userdata|table>
 ---@field hasParent? boolean
 ---@field events? table
+---@diagnostic disable-next-line: duplicate-doc-field
+---@field actions table Custom public actions extracted from the event handler
 ---@field defaults? table|function
 ---@field onMainClose? function
 ---@field onReady? fun(self: FormManager) Optional lifecycle hook invoked automatically by `FormFactory:start()` after all forms are built and before the main form is displayed.
@@ -26,16 +28,19 @@ function FormManager:new(ceForm, o)
     return o
 end
 
---- Initializes component mapping, auto-bound events, default values, and close behavior for the form.
+--- Initializes component mapping, auto-bound events, public actions, default values, and close behavior for the form.
 ---@param ceForm userdata|table The Cheat Engine Form instance
 function FormManager:init(ceForm)
     self.form = ceForm
     self.components = {}
+    ---@diagnostic disable-next-line: missing-fields
+    self.actions = {}
 
     self:mapComponents()
 
     if self.events then
         self:bindEvents(self.events)
+        self:registerActions(self.events)
     end
 
     if self.defaults then
@@ -51,7 +56,7 @@ function FormManager:mapComponents()
 end
 
 --- Automatically binds methods following the `on<ComponentName><Event>` naming convention
---- to matching components or the form itself, and registers any other functions as custom methods on FormManager.
+--- to matching child components or the form itself.
 ---@param eventHandler table Table or handler class containing event callback functions
 function FormManager:bindEvents(eventHandler)
     if type(eventHandler) ~= "table" then
@@ -61,7 +66,6 @@ function FormManager:bindEvents(eventHandler)
     for methodName, fn in pairs(eventHandler) do
         if type(fn) == "function" then
             local compName, ceEventName, rawCompName = FormUtils.parseEventMethodName(methodName)
-            local boundToComponent = false
 
             if compName and ceEventName then
                 local target = self.components[compName] or self.components[rawCompName]
@@ -74,18 +78,26 @@ function FormManager:bindEvents(eventHandler)
                     target[ceEventName] = function(...)
                         return fn(eventHandler, self, ...)
                     end
-                    boundToComponent = true
                 end
             end
+        end
+    end
+end
 
-            if not boundToComponent then
-                if self[methodName] ~= nil then
-                    error(string.format("[lua-engine-form] FormManager:bindEvents() failed: custom method '%s' collides with an existing FormManager property.", methodName), 2)
-                end
+--- Extracts public action methods from `eventHandler` into `self.actions`,
+--- filtering out component event handlers (`on<ComponentName><Event>`) and lifecycle hooks (`onReady`).
+---@param eventHandler table Table or handler class containing event and action functions
+function FormManager:registerActions(eventHandler)
+    if type(eventHandler) ~= "table" then
+        error("[lua-engine-form] FormManager:registerActions() failed: 'eventHandler' must be a table.", 2)
+    end
 
-                self[methodName] = function(fmInstance, ...)
-                    return fn(eventHandler, fmInstance, ...)
-                end
+    for methodName, fn in pairs(eventHandler) do
+        local isEventOrLifecycle = type(methodName) == "string" and methodName:match("^on%u") ~= nil
+
+        if type(fn) == "function" and not isEventOrLifecycle then
+            self.actions[methodName] = function(_, ...)
+                return fn(eventHandler, self, ...)
             end
         end
     end

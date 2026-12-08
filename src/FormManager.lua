@@ -9,7 +9,6 @@ local FormUtils = require("FormUtils")
 ---@field actions T
 ---@field defaults? table|function
 ---@field onMainClose? function
----@field onReady? fun(self: FormManager) Optional lifecycle hook invoked automatically by `FormFactory:start()` after all forms are built and before the main form is displayed.
 local FormManager = {}
 FormManager.__index = FormManager
 

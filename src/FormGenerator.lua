@@ -21,15 +21,15 @@ function FormGenerator.create(formBaseName, targetDir)
     end
 
     -- Clean name if the user accidentally passed "SettingsCreator" or "SettingsCreator.lua"
-    local cleanName = capitalize(formBaseName:gsub("%.lua$", ""):gsub("Creator$", ""))
-    local dir = (targetDir or "src/forms"):gsub("\\", "/"):gsub("/+$", "")
+    local cleanName    = capitalize(formBaseName:gsub("%.lua$", ""):gsub("Creator$", ""))
+    local dir          = (targetDir or "src/forms"):gsub("\\", "/"):gsub("/+$", "")
 
     local creatorClass = cleanName .. "Creator"
     local eventsClass  = cleanName .. "Events"
     local formVarName  = "frm" .. cleanName
 
-    local creatorPath = dir .. "/" .. creatorClass .. ".lua"
-    local eventsPath  = dir .. "/" .. eventsClass .. ".lua"
+    local creatorPath  = dir .. "/" .. creatorClass .. ".lua"
+    local eventsPath   = dir .. "/" .. eventsClass .. ".lua"
 
     -- Prevent overwriting existing files by accident
     local checkCreator = io.open(creatorPath, "r")
@@ -56,7 +56,7 @@ function FormGenerator.create(formBaseName, targetDir)
 local LEF = require("lua-engine-form")
 local %s = require("%s")
 
----@class %s : LEF.FormCreator
+---@class %s : FormCreator
 local %s = setmetatable({}, { __index = LEF.FormCreator })
 %s.__index = %s
 
@@ -93,6 +93,7 @@ return %s
 ]],
         eventsClass, eventsClass,
         creatorClass,
+        creatorClass,
         creatorClass, creatorClass,
         creatorClass,
         creatorClass,
@@ -114,7 +115,7 @@ local LEF = require("lua-engine-form")
 
 local %s = {}
 
---- Lifecycle hook invoked automatically by FormFactory:start() before the main form is shown.
+--- Lifecycle hook invoked automatically during Creator:init() right after the form is built and defaults are applied.
 ---@param fm FormManager
 function %s:onReady(fm)
     -- Initialization logic here

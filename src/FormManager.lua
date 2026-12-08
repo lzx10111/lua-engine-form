@@ -1,12 +1,12 @@
 local FormUtils = require("FormUtils")
 
----@class FormManager
+---@class FormManager<T>
 ---@field form userdata|table
 ---@field components table<string, userdata|table>
+---@field states table<string, any> Isolated per-instance state store for custom form data.
 ---@field hasParent? boolean
 ---@field events? table
----@diagnostic disable-next-line: duplicate-doc-field
----@field actions table Custom public actions extracted from the event handler
+---@field actions T
 ---@field defaults? table|function
 ---@field onMainClose? function
 ---@field onReady? fun(self: FormManager) Optional lifecycle hook invoked automatically by `FormFactory:start()` after all forms are built and before the main form is displayed.
@@ -33,6 +33,7 @@ end
 function FormManager:init(ceForm)
     self.form = ceForm
     self.components = {}
+    self.states = {}
     ---@diagnostic disable-next-line: missing-fields
     self.actions = {}
 

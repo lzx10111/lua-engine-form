@@ -2,7 +2,7 @@ local FormFactory = require("FormFactory")
 local FormManager = require("FormManager")
 local FormUtils = require("FormUtils")
 
----@class FormCreator
+---@class FormCreator<T>
 local FormCreator = {}
 FormCreator.__index = FormCreator
 
@@ -31,9 +31,11 @@ function FormCreator:config()
     return {}
 end
 
---- Queues this creator in FormFactory for lazy instantiation in proper parent-child dependency order.
+--- Instantiates the form immediately, wraps it in a FormManager, triggers its internal `onReady` hook,
+--- and queues parent-child attachment if a parent form is specified.
 ---@param defaultParentName? string Optional fallback parent form Name used if `config().parent` is not defined.
 ---@param defaultContainer? string Optional fallback container component Name inside the parent form where this form will be embedded.
+---@return FormManager<T> # The initialized FormManager instance wrapping the created form
 function FormCreator:init(defaultParentName, defaultContainer)
     local cfg = self:config() or {}
     local resolvedParent = cfg.parent ~= nil and cfg.parent or defaultParentName
@@ -52,25 +54,6 @@ function FormCreator:init(defaultParentName, defaultContainer)
         end
     end
 
-    FormFactory:registerCreator(self, resolvedParent, resolvedContainer)
-end
-
---- Instantiates the form, attaches it to its parent if applicable, wraps it in a FormManager, and registers it in FormFactory.
---- Intended for internal use by FormFactory.
----@param parentName? string Optional Name of the parent form already registered in FormFactory
----@return FormManager # The initialized FormManager instance wrapping the created form
-function FormCreator:_buildNow(parentName, containerName)
-    local cfg = self:config() or {}
-    local parentForm = nil
-
-    if parentName then
-        local parentFM = FormFactory:getByName(parentName)
-        if not parentFM then
-            error("[lua-engine-form] FormCreator:_buildNow() failed: Parent form '" .. parentName .. "' not found in FormFactory.", 2)
-        end
-        parentForm = parentFM.form
-    end
-
     ---@type any
     local form = self:build()
 
@@ -78,13 +61,10 @@ function FormCreator:_buildNow(parentName, containerName)
         error("[lua-engine-form] FormCreator:build() must return a valid Cheat Engine Form.", 2)
     end
 
-    if parentForm then
-        FormUtils.attachToParent(form, parentForm)
-    else
+    local isChild = (resolvedParent ~= nil)
+    if not isChild then
         form.Position = cfg.position or "poScreenCenter"
     end
-
-    local isChild = (parentForm ~= nil)
 
     local fm = FormManager:new(form, {
         hasParent = isChild,
@@ -97,8 +77,12 @@ function FormCreator:_buildNow(parentName, containerName)
 
     FormFactory:add(fm)
 
-    if containerName and parentName then
-        self:_embedInContainer(fm, parentName, containerName)
+    if resolvedParent then
+        FormFactory:queueParent(self, fm, resolvedParent, resolvedContainer)
+    end
+
+    if type(fm.events) == "table" and type(fm.events.onReady) == "function" then
+        fm.events.onReady(fm.events, fm)
     end
 
     return fm

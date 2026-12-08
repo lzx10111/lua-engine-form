@@ -5,6 +5,13 @@
 ---@class FormBundler
 local FormBundler = {}
 
+local function getProjectFolderName(fallback)
+    local p = io.popen("cd")
+    local cwd = p and p:read("*l") or ""
+    if p then p:close() end
+    return cwd:match("([^/\\]+)$") or fallback
+end
+
 --- Extracts the last segment of a module name (e.g., "src.lib.Json" -> "Json")
 ---@param modName string
 ---@return string
@@ -74,7 +81,7 @@ end
 --- Extracts the form's `.Name` property and public action signatures from a Creator and its linked Events file.
 ---@param rootMod table
 ---@param orderedModules table[]
----@return { shortKey: string, formName: string, actions: { name: string, params: string, doc: string }[] }
+---@return { shortKey: string, formName: string, actions: { name: string, params: string, ret: string, doc: string }[] }
 local function inspectFormMetadata(rootMod, orderedModules)
     -- 1. Extract form Name (e.g., `frmConsole.Name = "frmConsole"`)
     local formName = rootMod.content:match('%.Name%s*=%s*["\']([^"\']+)["\']')
@@ -101,18 +108,22 @@ local function inspectFormMetadata(rootMod, orderedModules)
                         -- Strip the first `fm` parameter
                         local cleanParams = rawParams:gsub("^%s*[%w_]+%s*,?%s*", "")
 
-                        -- Extract @param types, @return type, and clean description comments
+                        -- Extract @param types (preserving optional `?`), @return type, and clean description comments
                         local paramTypes = {}
+                        local paramOptional = {}
                         local returnType = "any"
                         local docLines = {}
                         local back = idx - 1
                         while back >= 1 and lines[back]:match("^%s*%-%-%-") do
                             local comment = lines[back]:gsub("^%s*%-%-%-%s*", "")
-                            local pName, pType = comment:match("^@param%s+([%w_]+)%??%s+(.+)")
+                            local pNameRaw, pType = comment:match("^@param%s+([%w_]+%??)%s+(.+)")
                             local rType = comment:match("^@return%s+([^%s#]+)")
-                            if pName then
+                            if pNameRaw then
+                                local isOpt = pNameRaw:sub(-1) == "?"
+                                local pName = pNameRaw:gsub("%?$", "")
                                 if pName ~= "fm" then
                                     paramTypes[pName] = pType:match("^([^%s]+)") or "any"
+                                    paramOptional[pName] = isOpt
                                 end
                             elseif rType then
                                 returnType = rType
@@ -122,30 +133,18 @@ local function inspectFormMetadata(rootMod, orderedModules)
                             back = back - 1
                         end
 
-                        -- Attach extracted types to each parameter (e.g., `message: string`)
+                        -- Attach extracted types and optional markers to each parameter (e.g., `rootLabel?: string`)
                         local typedParams = {}
                         for param in cleanParams:gmatch("[^,%s]+") do
                             local pType = paramTypes[param] or "any"
-                            typedParams[#typedParams + 1] = param .. ": " .. pType
+                            local optMark = paramOptional[param] and "?" or ""
+                            typedParams[#typedParams + 1] = param .. optMark .. ": " .. pType
                         end
 
                         actions[#actions + 1] = {
                             name = fnName,
                             params = table.concat(typedParams, ", "),
                             ret = returnType,
-                            doc = table.concat(docLines, " ")
-                        }
-
-                        -- Attach extracted types to each parameter (e.g., `message: string`)
-                        local typedParams = {}
-                        for param in cleanParams:gmatch("[^,%s]+") do
-                            local pType = paramTypes[param] or "any"
-                            typedParams[#typedParams + 1] = param .. ": " .. pType
-                        end
-
-                        actions[#actions + 1] = {
-                            name = fnName,
-                            params = table.concat(typedParams, ", "),
                             doc = table.concat(docLines, " ")
                         }
                     end
@@ -224,7 +223,8 @@ local function buildBundle(entryPaths, bundleBaseName, outputDir)
         collectDependencies(normalizedPath, getBaseName(normalizedPath), true)
     end
 
-    local outputFile = outputDir .. "/" .. bundleBaseName .. "_bundle.lua"
+    local projectFolder = getProjectFolderName(bundleBaseName)
+    local outputFile = outputDir .. "/" .. projectFolder .. ".lua"
     local isWindows = package.config:sub(1, 1) == "\\"
     if isWindows then
         os.execute('mkdir "' .. outputDir:gsub("/", "\\") .. '" 2>nul')
@@ -261,17 +261,22 @@ local function buildBundle(entryPaths, bundleBaseName, outputDir)
         formsMeta[#formsMeta + 1] = inspectFormMetadata(rootMod, orderedModules)
     end
 
-    local prefix = bundleBaseName:gsub("[^%w_]", "_")
+    -- Detect the root project folder name automatically (e.g., "lua-engine-console" -> "lua_engine_console")
+    local projectFolder = getProjectFolderName(bundleBaseName)
+    local prefix = projectFolder:gsub("[^%w_]", "_")
 
-    -- Write LuaLS definitions for Names and typed Actions on FormManager
+    -- Write LuaLS definitions for Names and typed Actions per FormCreator
     out:write(string.format("---@class %sNames\n", prefix))
     for _, meta in ipairs(formsMeta) do
         out:write(string.format("---@field %s string # Target form Name: %q\n", meta.shortKey, meta.formName))
     end
     out:write("\n")
 
+    local actionClassByShortKey = {}
     for _, meta in ipairs(formsMeta) do
         local actionClass = prefix .. "_" .. meta.shortKey .. "Actions"
+        actionClassByShortKey[meta.shortKey] = actionClass
+
         out:write(string.format("---@class %s\n", actionClass))
         for _, act in ipairs(meta.actions) do
             local paramList = (act.params ~= "") and (", " .. act.params) or ""
@@ -280,16 +285,6 @@ local function buildBundle(entryPaths, bundleBaseName, outputDir)
                 act.ret or "any", desc))
         end
         out:write("\n")
-    end
-
-    if #formsMeta > 0 then
-        local actionTypes = {}
-        for _, meta in ipairs(formsMeta) do
-            actionTypes[#actionTypes + 1] = prefix .. "_" .. meta.shortKey .. "Actions"
-        end
-        out:write("---@class FormManager\n")
-        out:write("---@diagnostic disable-next-line: duplicate-doc-field\n")
-        out:write(string.format("---@field actions %s\n\n", table.concat(actionTypes, "|")))
     end
 
     -- Silence duplicate field/class warnings when source files and the generated bundle coexist in the same workspace
@@ -303,10 +298,12 @@ local function buildBundle(entryPaths, bundleBaseName, outputDir)
         out:write("\nend)()\n\n")
     end
 
-    -- Export unified table with Names and FormCreator classes
+    -- Export unified table with Names and strictly typed FormCreator<TActions> classes
     local exportFields = { "Names: " .. prefix .. "Names" }
     for _, rootMod in ipairs(rootModules) do
-        exportFields[#exportFields + 1] = rootMod.shortName .. ": FormCreator"
+        local shortKey = rootMod.shortName:gsub("Creator$", "")
+        local actionType = actionClassByShortKey[shortKey] or "table"
+        exportFields[#exportFields + 1] = string.format("%s: FormCreator<%s>", rootMod.shortName, actionType)
     end
     out:write(string.format("---@type { %s }\n", table.concat(exportFields, ", ")))
     out:write("return {\n")

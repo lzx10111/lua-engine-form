@@ -1,11 +1,11 @@
+local FormUtils = require("FormUtils")
+
 ---@class FormFactory
 ---@field fms FormManager[]
----@field pendingCreators { creator: FormCreator, parentName?: string, container?: string }[]
----@field isBuilt boolean
+---@field pendingParents { creator: FormCreator, fm: FormManager, parentName: string, container?: string }[]
 local FormFactory = {
     fms = {},
-    pendingCreators = {},
-    isBuilt = false
+    pendingParents = {}
 }
 FormFactory.__index = FormFactory
 
@@ -21,6 +21,49 @@ function FormFactory:add(fm)
     end
 
     table.insert(self.fms, fm)
+end
+
+--- Queues a child FormManager to be attached to its parent form (and optional container) when `start()` runs,
+--- or attaches it immediately if the parent form is already registered.
+---@param creator FormCreator
+---@param fm FormManager
+---@param parentName string
+---@param container? string
+function FormFactory:queueParent(creator, fm, parentName, container)
+    local parentFM = self:getByName(parentName)
+    if parentFM then
+        FormUtils.attachToParent(fm.form, parentFM.form)
+        if container then
+            creator:_embedInContainer(fm, parentName, container)
+        end
+        return
+    end
+
+    table.insert(self.pendingParents, {
+        creator = creator,
+        fm = fm,
+        parentName = parentName,
+        container = container
+    })
+end
+
+--- Resolves all pending parent-child attachments queued prior to `start()`.
+function FormFactory:resolveParents()
+    for _, link in ipairs(self.pendingParents) do
+        local parentFM = self:getByName(link.parentName)
+        if not parentFM then
+            error(
+                "[lua-engine-form] FormFactory:resolveParents() failed: Parent form '" ..
+                link.parentName .. "' not found in FormFactory.", 2)
+        end
+
+        FormUtils.attachToParent(link.fm.form, parentFM.form)
+        if link.container then
+            link.creator:_embedInContainer(link.fm, link.parentName, link.container)
+        end
+    end
+
+    self.pendingParents = {}
 end
 
 --- Retrieves the single main FormManager (the one without a parent form).
@@ -63,59 +106,15 @@ function FormFactory:getByName(name)
     return nil
 end
 
---- Resets all registered managers, pending creators, and build state.
+--- Resets all registered managers and pending parent links.
 function FormFactory:clear()
     self.fms = {}
-    self.pendingCreators = {}
-    self.isBuilt = false
+    self.pendingParents = {}
 end
 
---- Queues a FormCreator for deferred instantiation, or builds it immediately if `buildAll()` has already run.
----@param creator FormCreator The FormCreator subclass instance
----@param parentName? string Optional Name of the parent form
----@return FormManager|nil # Returns the FormManager immediately if already built, otherwise nil
-function FormFactory:registerCreator(creator, parentName, container)
-    if self.isBuilt then
-        return creator:_buildNow(parentName)
-    end
-
-    table.insert(self.pendingCreators, {
-        creator = creator,
-        parentName = parentName,
-        container = container
-    })
-end
-
---- Instantiates all queued FormCreators in dependency order (main forms first, then child forms).
-function FormFactory:buildAll()
-    for _, item in ipairs(self.pendingCreators) do
-        if not item.parentName then
-            item.creator:_buildNow(nil, nil)
-        end
-    end
-
-    for _, item in ipairs(self.pendingCreators) do
-        if item.parentName then
-            item.creator:_buildNow(item.parentName, item.container)
-        end
-    end
-
-    self.pendingCreators = {}
-    self.isBuilt = true
-end
-
---- Builds all pending forms if not yet built, triggers lifecycle `onReady` hooks,
---- locates the main form, and displays it.
+--- Resolves any pending parent-child attachments, locates the main form, and displays it.
 function FormFactory:start()
-    if not self.isBuilt then
-        self:buildAll()
-
-        for _, fm in pairs(self.fms) do
-            if type(fm.events) == "table" and type(fm.events.onReady) == "function" then
-                fm.events.onReady(fm.events, fm)
-            end
-        end
-    end
+    self:resolveParents()
 
     local mainFM = self:getMainForm()
     mainFM:show()
